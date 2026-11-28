@@ -759,6 +759,26 @@ table.dtable td input, table.dtable td select, table.dtable td textarea{
   #invoicePrintArea { position: absolute; left: 0; top: 0; width: 100%; }
   #invoicePrintArea > div { box-shadow: none !important; width: 100% !important; }
 }
+  .t3-sa-edit { cursor:pointer; padding:1px 4px; border-radius:4px; border-bottom:1px dashed #94A3B8; }
+  .t3-sa-edit:hover { background:#EFF6FF; color:#1D4ED8; }
+  .t3-name-wrap { display:flex; align-items:flex-start; gap:8px; }
+  .t3-name-body { min-width:0; flex:1; }
+  .t3-md-dot { flex:0 0 auto; width:8px; height:8px; margin-top:5px; border-radius:50%; border:1.5px solid #CBD5E1; background:#fff; cursor:pointer; opacity:0; transition:opacity .15s, transform .15s, box-shadow .15s; }
+  tr:hover .t3-md-dot { opacity:1; }
+  .t3-md-dot:hover { transform:scale(1.3); border-color:#60A5FA; }
+  tr.t3-md-row .t3-md-dot { background:#93C5FD; border-color:#93C5FD; }
+  tr.t3-md-row > td:not(:last-child) { background:#DBEAFE !important; border-bottom-color:#BFDBFE !important; }
+  tr.t3-md-row > td input { background:transparent !important; }
+  .t3-seg { display:inline-flex; align-items:center; padding:3px; gap:2px; background:#F1F5F9; border:1px solid #E2E8F0; border-radius:9px; }
+  .t3-seg button { display:inline-flex; align-items:center; gap:6px; border:0; background:transparent; padding:5px 11px; border-radius:6px; font-size:12px; font-weight:600; color:#64748B; cursor:pointer; transition:background .15s, color .15s, box-shadow .15s; }
+  .t3-seg button:hover { color:#0F172A; }
+  .t3-seg button.active { background:#fff; color:#0F172A; box-shadow:0 1px 2px rgba(15,23,42,.12), 0 0 0 1px rgba(15,23,42,.04); }
+  .t3-seg-dot { display:inline-block; width:7px; height:7px; border-radius:50%; font-style:normal; }
+  .t3-seg-dot.pure { background:#94A3B8; }
+  .t3-seg-dot.md { background:#60A5FA; box-shadow:0 0 0 2px rgba(96,165,250,.25); }
+  .t3-jenis-stat { display:flex; flex-direction:column; gap:3px; margin-top:4px; font-size:12.5px; color:#475569; }
+  .t3-jenis-stat span { display:flex; align-items:center; gap:7px; }
+  .t3-jenis-stat b { margin-left:auto; padding-left:10px; color:#0F172A; font-family:var(--mono); }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -1172,6 +1192,7 @@ const MAX_UNDO_HISTORY = 50;
 let isRestoringHistory = false;
 
 function saveState() {
+  try { if (typeof _t3PivotCache !== 'undefined') _t3PivotCache = null; } catch (e) {} // data berubah -> hasil cari Stok Terjual dihitung ulang
   if (gsjRemoteTouchedKeys.size) snapAbsorbRemote();
   const prev = undoHistory[undoIndex];
   const snap = snapTake(prev);
@@ -1519,13 +1540,18 @@ function invalidateMasterProdukIndex() {
 // Untuk tanggal yang punya Stok Awal aktif, daftar dibatasi ke: nama di Stok Awal aktif + nama yang punya
 // transaksi (Faktur Masuk / penyesuaian / penjualan) SETELAH tanggal Stok Awal itu. Riwayat lama tidak diubah.
 let _periodCatCache = { key: '', list: null };
-function getProductCatalogForPeriod(entitas, dateISO) {
+// HNH: daftar Stok Terjual = produk di file Import Stok Awal terbaru (+ produk yang ada BARANG MASUK setelahnya:
+// faktur / penambahan manual). Produk yang cuma punya penjualan (+stok otomatis) tidak ditampilkan, kecuali tombol
+// "Produk di luar Stok Awal" dinyalakan. Entitas lain tetap seperti biasa.
+let t3ShowOutsideStokAwal = false;
+function getProductCatalogForPeriod(entitas, dateISO, opts) {
+  const strict = entitas === 'HNH' && !(opts && opts.loose) && !t3ShowOutsideStokAwal;
   const full = getProductCatalogForEntity(entitas);
   let gen = null;
   try { gen = (typeof iuActiveGenFor === 'function') ? iuActiveGenFor(entitas, dateISO) : null; } catch (e) { gen = null; }
   if (!gen || !gen.rows || !gen.rows.length) return full;
   const E = gen.tanggal;
-  const ck = `${entitas}|${E}|${full.length}|${state.checkerRows.length}|${state.adjustments.length}|${state.invoices.length}|${state.masterProduk.length}|${(state.hiddenProducts || []).length}|${(state.hiddenProducts || []).filter(h => h && h.removed).length}`;
+  const ck = `${strict ? 'S' : 'L'}|${entitas}|${E}|${full.length}|${state.checkerRows.length}|${state.adjustments.length}|${state.invoices.length}|${state.masterProduk.length}|${(state.hiddenProducts || []).length}|${(state.hiddenProducts || []).filter(h => h && h.removed).length}`;
   if (_periodCatCache.key === ck) return _periodCatCache.list;
   const keep = new Set();
   gen.rows.forEach(r => keep.add(normalizeName(r.nama)));
@@ -1534,10 +1560,10 @@ function getProductCatalogForPeriod(entitas, dateISO) {
     const t = (typeof getInvoiceTanggalStok === 'function') ? getInvoiceTanggalStok(inv) : inv.tanggal;
     if (t > E) (inv.items || []).forEach(it => keep.add(normalizeName(it.nama)));
   });
-  state.adjustments.forEach(a => { if (a.entitas === entitas && a.tanggal > E) keep.add(normalizeName(a.nama)); });
-  state.checkerRows.forEach(r => { if (r.entitas === entitas && r.tanggal > E) keep.add(normalizeName(r.nama)); });
+  state.adjustments.forEach(a => { if (a.entitas === entitas && a.tanggal > E && !(strict && a.keterangan === 'Auto top-up (catatan Master Produk)')) keep.add(normalizeName(a.nama)); });
+  if (!strict) state.checkerRows.forEach(r => { if (r.entitas === entitas && r.tanggal > E) keep.add(normalizeName(r.nama)); });
   // HNH tetap menampilkan produk yang di-"tetap"-kan ke HNH di Master Produk (sama seperti katalog lengkap)
-  if (entitas === 'HNH') state.masterProduk.forEach(m => { if (m.entitasTetap === 'HNH' && m.namaInternal) keep.add(normalizeName(m.namaInternal)); });
+  if (entitas === 'HNH' && !strict) state.masterProduk.forEach(m => { if (m.entitasTetap === 'HNH' && m.namaInternal) keep.add(normalizeName(m.namaInternal)); });
   // produk yang sengaja di-"👁 Tampilkan lagi" -> selalu tampil
   (state.hiddenProducts || []).forEach(h => { if (h && h.removed && h.entitas === entitas) keep.add(normalizeName(h.nama)); });
   const list = full.filter(n => keep.has(normalizeName(n)));
@@ -3388,7 +3414,8 @@ function importStokAwalWorkbook(workbook, onlyEntitas) {
       for (let h = 0; h < Math.min(2, rows.length); h++) {
         const hdr = (rows[h] || []).map(c => (c || '').toString().trim().toLowerCase());
         const cN = hdr.findIndex(x => /nama/.test(x)), cS = hdr.findIndex(x => /stok/.test(x));
-        if (cN !== -1 && cS !== -1 && cN !== cS) { simple = { entitas: onlyEntitas, colNama: cN, colStok: cS }; firstDataRow = h + 1; break; }
+        const cJ = hdr.findIndex(x => /^jenis/.test(x)); // opsional: "Jenis" = HNH / Medident / WA -> tanda kuning ikut terisi
+        if (cN !== -1 && cS !== -1 && cN !== cS) { simple = { entitas: onlyEntitas, colNama: cN, colStok: cS, colJenis: cJ }; firstDataRow = h + 1; break; }
       }
       if (!simple) return { error: 'Kolom "Nama Produk" dan "Stok" tidak ditemukan di file (atau kolom Gracia/HNH/Glomed di baris pertama).' };
       useBlocks = [simple];
@@ -3405,7 +3432,8 @@ function importStokAwalWorkbook(workbook, onlyEntitas) {
       if (nama === null || nama === undefined) return;
       const namaTrim = String(nama).trim();
       if (namaTrim === '' || namaTrim === '-') return; // blank / placeholder dash cell, not a real product
-      result.push({ entitas: b.entitas, nama: namaTrim, qty: Number(qty) || 0 });
+      const jenis = (b.colJenis != null && b.colJenis !== -1 && row[b.colJenis] != null) ? String(row[b.colJenis]).trim() : null;
+      result.push({ entitas: b.entitas, nama: namaTrim, qty: Number(qty) || 0, jenis });
     });
   }
   return { rows: result, entitas: onlyEntitas || null };
@@ -7526,6 +7554,9 @@ let tab3Date = null;
 const TAB3_PAGE_SIZE = 50;
 let tab3LoadedCount = TAB3_PAGE_SIZE;
 let tab3FuzzyOnly = false;
+let _t3SearchRender = false; // render dipicu kolom Cari -> boleh pakai pivot yang sudah dihitung
+let _t3PivotCache = null;      // { key, pivot, ctx, extra }
+let tab3JenisStok = 'all'; // filter Jenis Stok: 'all' | 'pure' (stok pure entitas) | 'md' (Stok Medident / WA, tanda kuning)
 let tab3MergeOnly = false; // filter "Perlu Digabung": cuma nama mentah marketplace yang belum digabung ke nama produk
 let tab3ColumnFilters = {};
 let tab3SortState = { key: null, dir: 'asc' };
@@ -7565,9 +7596,54 @@ function getNamaCustomer(entitas, tanggal, nama) {
   const v = map[namaCustomerKey(entitas, tanggal, nama)];
   if (v) return v;
   // penjualannya sempat pindah entitas setelah nama diisi -> tetap tampilkan nama yang diisi di entitas lain
-  const tail = '||' + tanggal + '||' + normalizeName(nama);
-  for (const k in map) if (k.endsWith(tail) && map[k]) return map[k];
+  // Tapi HANYA kalau penjualannya memang sudah tidak ada lagi di entitas asal. Kalau entitas asal masih punya
+  // penjualan produk itu di tanggal itu, nama customer itu milik entitas asal -> jangan ikut tampil di entitas lain.
+  const nn = normalizeName(nama);
+  const tail = '||' + tanggal + '||' + nn;
+  for (const k in map) {
+    if (!k.endsWith(tail) || !map[k]) continue;
+    const asal = k.slice(0, k.length - tail.length);
+    const masihDiAsal = (state.checkerRows || []).some(r => r.entitas === asal && r.tanggal === tanggal && normalizeName(r.nama) === nn);
+    if (!masihDiAsal) return map[k];
+  }
   return '';
+}
+// Tanda "Stok Medident / WA" (kuning) per entitas + produk. Produk yang TIDAK ditandai = stok pure entitas itu
+// (untuk HNH: stok HNH dari Stok Keluar). Disimpan di state.settings.stokMedident -> ikut sinkron & masuk Backup JSON.
+function stokMedidentKey(entitas, nama) { return entitas + '||' + normalizeName(nama); }
+// Fitur ini KHUSUS HNH — entitas lain selalu dianggap stok pure.
+function isStokMedident(entitas, nama) {
+  if (entitas !== 'HNH') return false;
+  const m = state.settings && state.settings.stokMedident;
+  return !!(m && m[stokMedidentKey(entitas, nama)]);
+}
+function setStokMedident(entitas, nama, on) {
+  if (entitas !== 'HNH') return;
+  state.settings.stokMedident = state.settings.stokMedident || {};
+  const k = stokMedidentKey(entitas, nama);
+  if (on) state.settings.stokMedident[k] = true; else delete state.settings.stokMedident[k];
+}
+// Ganti nama produk KHUSUS 1 entitas (riwayat stok, penjualan, faktur entitas itu + "Nama di <entitas>" di Master
+// Produk supaya penjualan berikutnya langsung pakai nama baru). Entitas lain tidak berubah.
+function renameProductForEntity(entitas, fromName, toName) {
+  const fk = normalizeName(fromName);
+  if (!fk || fk === normalizeName(toName)) return 0;
+  const field = entitas === 'Gracia' ? 'namaGracia' : entitas === 'HNH' ? 'namaHNH' : 'namaGlomed';
+  let n = 0;
+  state.adjustments.forEach(a => { if (a.entitas === entitas && normalizeName(a.nama) === fk) { a.nama = toName; n++; } });
+  state.checkerRows.forEach(r => { if (r.entitas === entitas && normalizeName(r.nama) === fk) { r.nama = toName; r.namaCanonical = toName; n++; } });
+  state.invoices.forEach(inv => { if (inv.entitas !== entitas) return; (inv.items || []).forEach(it => { if (normalizeName(it.nama) === fk) { it.nama = toName; n++; } }); });
+  state.masterProduk.forEach(m => {
+    if (normalizeName(m.namaInternal) === fk || normalizeName(m[field] || '') === fk) { m[field] = toName; n++; }
+  });
+  const oldK = entitas + '||' + fk, newK = entitas + '||' + normalizeName(toName);
+  const ho = state.hargaModalOverride;
+  if (ho && ho[oldK] != null && ho[newK] == null) { ho[newK] = ho[oldK]; delete ho[oldK]; }
+  const so = state.settings && state.settings.satuanOverride;
+  if (so && so[oldK] && !so[newK]) { so[newK] = so[oldK]; delete so[oldK]; }
+  if (isStokMedident(entitas, fromName)) { setStokMedident(entitas, fromName, false); setStokMedident(entitas, toName, true); }
+  if (typeof invalidateMasterProdukIndex === 'function') invalidateMasterProdukIndex();
+  return n;
 }
 function setNamaCustomer(entitas, tanggal, nama, value) {
   state.namaCustomer = state.namaCustomer || {};
@@ -7658,6 +7734,12 @@ function renderTab3() {
             <input type="text" id="t3-search" placeholder="🔎 Cari nama produk..." style="flex:1;min-width:200px;padding:7px 10px;border:1px solid #c9c5b8;border-radius:6px;font-size:13px;">
             <button class="btn secondary small" id="t3-fuzzy-filter">${tab3FuzzyOnly ? '✓ ' : ''}⚠ Perlu Dicek Saja</button>
             <button class="btn secondary small" id="t3-merge-filter" title="Tampilkan cuma nama produk yang masih judul mentah marketplace (belum digabung ke nama produk yang benar), lengkap dengan sumbernya">${tab3MergeOnly ? '✓ ' : ''}🔗 Perlu Digabung</button>
+            <div class="t3-seg" id="t3-jenis" role="group" style="${tab3Entity === 'HNH' ? '' : 'display:none;'}" title="Bedakan stok pure entitas ini dengan Stok Medident / WA (baris biru). Untuk mengganti jenis stok produk, klik nama produknya.">
+              <button type="button" data-jenis="all" class="${tab3JenisStok === 'all' ? 'active' : ''}">Semua</button>
+              <button type="button" data-jenis="pure" class="${tab3JenisStok === 'pure' ? 'active' : ''}"><i class="t3-seg-dot pure"></i>Pure HNH</button>
+              <button type="button" data-jenis="md" class="${tab3JenisStok === 'md' ? 'active' : ''}"><i class="t3-seg-dot md"></i>Medident / WA</button>
+            </div>
+            <button class="btn secondary small" id="t3-outside" style="display:none;" title="Produk HNH yang tidak ada di file Import Stok Awal terbaru dan cuma punya penjualan (tanpa barang masuk). Normalnya tidak ditampilkan supaya daftar sama dengan file import."></button>
             <button class="btn secondary small" id="t3-pengali" title="Atur pengali stok (misal 1 box = 20 pcs) langsung dari sini — isi kata kunci dari kolom cari">🔢 Pengali Stok</button>
           </div>
         </div>
@@ -7679,7 +7761,12 @@ function renderTab3() {
 
   renderTab3EntityTabs();
   renderTab3DateTabs(dates);
-  document.getElementById('t3-search').addEventListener('input', () => { tab3LoadedCount = TAB3_PAGE_SIZE; renderTab3Table(); });
+  // Cari: tunggu sebentar setelah berhenti mengetik (tidak hitung ulang tiap huruf) & pakai hasil hitungan tabel yang sama
+  let _t3SearchTimer = null;
+  document.getElementById('t3-search').addEventListener('input', () => {
+    clearTimeout(_t3SearchTimer);
+    _t3SearchTimer = setTimeout(() => { tab3LoadedCount = TAB3_PAGE_SIZE; _t3SearchRender = true; renderTab3Table(); }, 250);
+  });
   document.getElementById('t3-fuzzy-filter').addEventListener('click', () => {
     tab3FuzzyOnly = !tab3FuzzyOnly;
     tab3LoadedCount = TAB3_PAGE_SIZE;
@@ -7691,6 +7778,12 @@ function renderTab3() {
     tab3LoadedCount = TAB3_PAGE_SIZE;
     renderTab3Table();
   });
+  document.getElementById('t3-outside').addEventListener('click', () => { t3ShowOutsideStokAwal = !t3ShowOutsideStokAwal; _t3PivotCache = null; tab3LoadedCount = TAB3_PAGE_SIZE; renderTab3Table(); });
+  document.querySelectorAll('#t3-jenis [data-jenis]').forEach(b => b.addEventListener('click', () => {
+    tab3JenisStok = b.dataset.jenis; tab3LoadedCount = TAB3_PAGE_SIZE;
+    document.querySelectorAll('#t3-jenis [data-jenis]').forEach(x => x.classList.toggle('active', x === b));
+    renderTab3Table();
+  }));
   document.getElementById('t3-download').addEventListener('click', downloadStokTerjualExcel);
   document.getElementById('t3-pengali').addEventListener('click', () => openBulkMultiplierTool((document.getElementById('t3-search') || {}).value || ''));
   document.getElementById('t3-download-bulan').addEventListener('click', openTab3DownloadRangeModal);
@@ -8285,6 +8378,18 @@ function renderTab3DateTabs(dates, skipSync) {
 }
 
 // Computes the full pivot row-set for one entity+date, matching the verified real structure.
+function t3PivotCtx(entitas, tanggal) {
+  const dayRows = state.checkerRows.filter(r => r.entitas === entitas && r.tanggal === tanggal);
+  const stokAwalMap = computeStockAsOfDate(entitas, tanggal);
+  const dayAdjustments = state.adjustments.filter(a => a.entitas === entitas && a.tanggal === tanggal);
+  const dayInvoiceItems = [];
+  state.invoices.forEach(inv => {
+    if (inv.entitas !== entitas || (getInvoiceTanggalStok(inv)) !== tanggal) return;
+    if (invoiceSudahTermasukStokAwal(inv, tanggal)) return;
+    (inv.items || []).forEach(it => dayInvoiceItems.push({ ...it, _jenisDokumen: inv.jenisDokumen }));
+  });
+  return { dayRows, stokAwalMap, dayAdjustments, dayInvoiceItems };
+}
 function computeStokTerjualPivot(entitas, tanggal) {
   const dayRows = state.checkerRows.filter(r => r.entitas === entitas && r.tanggal === tanggal);
   const stokAwalMap = computeStockAsOfDate(entitas, tanggal);
@@ -9050,10 +9155,36 @@ function openQuickEditStokTerjual(entitas, tanggal, nama) {
   own.forEach(r => { keys.add(qeProdKey(r)); keys.add(normalizeName(r.nama)); });
   const others = state.checkerRows.filter(r => r.tanggal === tanggal && r.entitas !== entitas && (keys.has(qeProdKey(r)) || keys.has(normalizeName(r.nama))));
   qeCtx = { entitas, tanggal, nama, ids: new Set([...own, ...others].map(r => r.splitOf || r.id)), q: '' };
-  showConfirmModal(`Cek Transaksi — ${nama}`, `<div id="qe-root"></div>`, true);
+  showConfirmModal(`Cek Transaksi — ${nama}`, `<div id="qe-jenis"></div><div id="qe-root"></div>`, true);
   const box = document.querySelector('#confirmModal .modal-box');
   if (box) { box.style.maxWidth = '1150px'; box.dataset.qe = '1'; }
+  qeRenderJenisStok(entitas, nama);
   qeRender();
+}
+// Jenis Stok produk ini (stok pure entitas / Stok Medident-WA) — diganti dari sini supaya tidak kepencet di tabel.
+function qeRenderJenisStok(entitas, nama) {
+  const el = document.getElementById('qe-jenis');
+  if (!el) return;
+  if (entitas !== 'HNH') { el.innerHTML = ''; return; } // khusus HNH
+  const md = isStokMedident(entitas, nama);
+  const lbl = escapeAttr(ENTITY_LABEL[entitas] || entitas);
+  el.innerHTML = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;border:1px solid #E2E8F0;border-radius:10px;background:${md ? '#EFF6FF' : '#F8FAFC'};">
+    <span style="font-size:12px;font-weight:700;color:#475569;">Jenis Stok produk ini</span>
+    <div class="t3-seg">
+      <button type="button" data-qe-jenis="pure" class="${md ? '' : 'active'}"><i class="t3-seg-dot pure"></i>Pure ${lbl}</button>
+      <button type="button" data-qe-jenis="md" class="${md ? 'active' : ''}"><i class="t3-seg-dot md"></i>Medident / WA</button>
+    </div>
+    <span style="font-size:11.5px;color:#64748B;">Medident / WA = baris biru di Stok Terjual. Berlaku untuk semua tanggal.</span>
+  </div>`;
+  el.querySelectorAll('[data-qe-jenis]').forEach(b => b.addEventListener('click', () => {
+    const jadiMd = b.dataset.qeJenis === 'md';
+    if (jadiMd === isStokMedident(entitas, nama)) return;
+    setStokMedident(entitas, nama, jadiMd);
+    saveState();
+    if (typeof gsjDetailedAudit === 'function') gsjDetailedAudit(`menandai <b>${escapeAttr(nama)}</b> (${escapeAttr(entitas)}) sebagai ${jadiMd ? 'Stok Medident / WA' : 'stok pure ' + escapeAttr(entitas)}`);
+    qeRenderJenisStok(entitas, nama);
+    if (typeof renderTab3TableKeepScroll === 'function') renderTab3TableKeepScroll();
+  }));
 }
 
 function qeRowHTML(r) {
@@ -9515,17 +9646,21 @@ function buildTab3RowHTML(r) {
   // app why it either did or didn't get auto-matched, without needing to dig through raw data.
   const looksRaw = t3NeedsMerge(r);
   const srcInfo = looksRaw ? t3RawSourceInfo(r.nama) : null;
+  const isMd = isStokMedident(tab3Entity, r.nama);
+  const jenisPill = '';
   return `
-    <tr data-nama="${escapeAttr(r.nama)}">
-      <td>
+    <tr data-nama="${escapeAttr(r.nama)}"${isMd ? ' class="t3-md-row"' : ''}>
+      <td class="t3-name-cell">
+        <div class="t3-name-wrap">${jenisPill}<div class="t3-name-body">
         <span data-action="quickedit" title="Klik untuk cek & ubah transaksi produk ini di tanggal ini (entitas, nama internal, pengali)" style="cursor:pointer;border-bottom:1px dashed #9ca3af;">${escapeAttr(r.nama)}</span>
         ${r.fuzzyContributors && r.fuzzyContributors.length ? `<span title="${escapeAttr('Dicocokkan OTOMATIS dari nama marketplace berikut (belum ada Master Produk):\n' + r.fuzzyContributors.map(f => `• "${f.namaAsli}" (mirip ${Math.round(f.score*100)}%)`).join('\n') + '\n\nCek dulu apakah ini memang produk yang sama. Kalau benar, tambahkan Master Produk supaya tidak perlu dicocokkan otomatis lagi.')}" style="cursor:help;color:var(--amber);margin-left:3px;">⚠</span>` : ''}
         ${looksRaw ? (() => { const best0 = rawNameBestCandidate(r.nama); const best = best0 && best0.score >= 0.75 ? best0 : null; return `<div style="margin-top:3px;font-size:11px;">${best ? `💡 <b>${escapeAttr(best.nama)}</b> <span style="color:var(--muted);">(${Math.round(best.score * 100)}%)</span> <button class="btn small" data-action="quickmerge" data-to="${escapeAttr(best.nama)}" style="padding:1px 7px;font-size:10.5px;background:#16a34a;color:#fff;border-color:#16a34a;" title="Buka jendela gabung (sudah terisi saran ini) — bisa diatur per variasi">🔗 Gabung…</button>` : `<button class="btn secondary small" data-action="whynotmerged" style="padding:1px 7px;font-size:10.5px;" title="Pilih produk yang benar per variasi, jadikan produk sendiri, atau biarkan">🔗 Rapikan nama…</button>`}</div>`; })() : ''}
         ${srcInfo ? `<div style="margin-top:2px;font-size:10.5px;color:#6b7280;line-height:1.35;max-width:340px;" title="${escapeAttr(srcInfo.detail)}">📍 ${escapeAttr(srcInfo.short)}</div>` : ''}
+        </div></div>
       </td>
       <td data-cell="satuan" style="text-align:center; color:var(--muted);">${escapeAttr(r.satuan || 'Pcs')}</td>
       <td class="num" data-cell="stokAwal" style="font-family:var(--mono); ${r.stokAwal<0?'color:var(--red);':''}">
-        ${fmtNum(r.stokAwal)}
+        <span class="t3-sa-edit" title="Klik untuk ubah Stok Awal tanpa import">${fmtNum(r.stokAwal)}</span>
         ${r.stokAwal <= 0 ? `<span title="Stok Awal ${r.stokAwal < 0 ? 'minus' : '0'} — cek dulu stok fisiknya sebelum lanjut potong penjualan hari ini, supaya tidak makin ${r.stokAwal < 0 ? 'minus' : 'jadi minus'}. Kemungkinan penyebab: Stok Awal belum/salah diimport untuk produk ini, atau memang stok fisiknya sedang habis." style="cursor:help;color:var(--amber);margin-left:3px;">⚠</span>` : ''}
       </td>
       <td class="num editable-cell"><input type="number" data-platform="ownShopee" value="${r.ownShopee||0}"></td>
@@ -9549,7 +9684,7 @@ function buildTab3RowHTML(r) {
         ${r.hasPendingFaktur ? `<span class="pill" style="background:#FEF3C7;color:#92400E;font-size:8.5px;display:block;margin-top:2px;line-height:1.3;" title="Barang ini masuk dari Surat Jalan, belum ada Faktur resmi. Begitu diedit jadi Faktur di Riwayat, tanggal stoknya otomatis pindah.">⏳ Menunggu Faktur</span>` : ''}
       </td>
       <td class="num" data-cell="stokAkhir" style="font-family:var(--mono); font-weight:700; ${r.stokAkhir<0?'color:var(--red);':''}">${fmtNum(r.stokAkhir)}</td>
-      <td class="editable-cell"><input type="text" data-field="namaCustomer" value="${escapeAttr(r.namaCustomer)}" placeholder="-"></td>
+      <td class="editable-cell t3-cust-cell"><textarea data-field="namaCustomer" rows="1" placeholder="-" title="Nama panjang otomatis turun ke baris berikutnya. Lebih dari 1 customer: tekan Enter untuk baris baru.">${escapeAttr(r.namaCustomer)}</textarea></td>
       <td><button class="btn danger small" data-action="hideproduct" title="Hapus dari daftar (riwayat transaksi tetap tersimpan)">✕</button></td>
     </tr>`;
 }
@@ -9590,7 +9725,11 @@ function renderTab3TableInner() {
   const dlBtnDaily = document.getElementById('t3-download');
   if (dlBtnDaily) dlBtnDaily.textContent = '⬇️ Download Excel (Tanggal Ini)';
   const entitas = tab3Entity;
-  let pivot = computeStokTerjualPivot(entitas, tab3Date);
+  const _pcKey = entitas + '|' + tab3Date;
+  let pivot;
+  if (_t3SearchRender && _t3PivotCache && _t3PivotCache.key === _pcKey) pivot = _t3PivotCache.pivot.slice();
+  else { pivot = computeStokTerjualPivot(entitas, tab3Date); _t3PivotCache = { key: _pcKey, pivot: pivot.slice(), ctx: null, extra: new Map() }; }
+  _t3SearchRender = false;
   try { _t3RawSet = gsjRawNameSet(); } catch (e) { _t3RawSet = null; }
   _t3SrcIdx = null; // sumber nama mentah dihitung ulang tiap render (lihat t3RawSourceInfo)
   {
@@ -9604,12 +9743,44 @@ function renderTab3TableInner() {
   if (q) {
     pivot = pivot.filter(r => normalizeName(r.nama).includes(q));
     // Dicari tapi tidak ada di daftar periode ini (nama lama, stok 0, tidak ada transaksi bulan ini) -> tetap tampilkan
-    try {
+    if (!(entitas === 'HNH' && !t3ShowOutsideStokAwal)) try { // HNH: daftar = isi file Import Stok Awal, jadi Cari tidak menambah produk lain
       const have = new Set(pivot.map(r => normalizeName(r.nama)));
-      getProductCatalogForEntity(entitas).forEach(n => { const k = normalizeName(n); if (k.includes(q) && !have.has(k)) { have.add(k); pivot.push(computeSingleProductPivot(entitas, tab3Date, n)); } });
+      const pc = _t3PivotCache;
+      const cat = pc.catalogAll || (pc.catalogAll = getProductCatalogForEntity(entitas));
+      cat.forEach(n => {
+        const k = normalizeName(n);
+        if (!k.includes(q) || have.has(k)) return;
+        have.add(k);
+        if (!pc.extra.has(k)) {
+          if (!pc.ctx) pc.ctx = t3PivotCtx(entitas, tab3Date); // stok awal dihitung SEKALI, bukan per produk
+          pc.extra.set(k, computeSingleProductPivot(entitas, tab3Date, n, pc.ctx.stokAwalMap, pc.ctx.dayRows, pc.ctx.dayAdjustments, pc.ctx.dayInvoiceItems));
+        }
+        pivot.push(pc.extra.get(k));
+      });
     } catch (e) {}
   }
   if (tab3FuzzyOnly) pivot = pivot.filter(r => r.fuzzyContributors && r.fuzzyContributors.length);
+  { const seg = document.getElementById('t3-jenis'); if (seg) seg.style.display = entitas === 'HNH' ? '' : 'none'; }
+  {
+    const ob = document.getElementById('t3-outside');
+    if (ob) {
+      let nOut = 0;
+      if (entitas === 'HNH') {
+        const keepFlag = t3ShowOutsideStokAwal;
+        t3ShowOutsideStokAwal = false;
+        const strictSet = new Set(getProductCatalogForPeriod('HNH', tab3Date).map(normalizeName));
+        t3ShowOutsideStokAwal = keepFlag;
+        nOut = getProductCatalogForPeriod('HNH', tab3Date, { loose: true }).filter(n => !strictSet.has(normalizeName(n))).length;
+      }
+      ob.style.display = (entitas === 'HNH' && (nOut || t3ShowOutsideStokAwal)) ? '' : 'none';
+      ob.textContent = t3ShowOutsideStokAwal ? `Sembunyikan ${fmtNum(nOut)} produk di luar Stok Awal` : `+${fmtNum(nOut)} produk di luar Stok Awal`;
+      if (t3ShowOutsideStokAwal) ob.style.background = '#FEF3C7'; else ob.style.background = '';
+    }
+  }
+  if (entitas !== 'HNH' && tab3JenisStok !== 'all') { tab3JenisStok = 'all'; document.querySelectorAll('#t3-jenis [data-jenis]').forEach(x => x.classList.toggle('active', x.dataset.jenis === 'all')); }
+  const _nMd = pivot.filter(r => isStokMedident(entitas, r.nama)).length, _nPure = pivot.length - _nMd;
+  if (tab3JenisStok === 'md') pivot = pivot.filter(r => isStokMedident(entitas, r.nama));
+  else if (tab3JenisStok === 'pure') pivot = pivot.filter(r => !isStokMedident(entitas, r.nama));
   pivot = applyColumnFilters(pivot, TAB3_COLUMN_DEFS, tab3ColumnFilters);
   pivot = applySortState(pivot, TAB3_COLUMN_DEFS, tab3SortState);
   pivot = applySortState(pivot, TAB3_COLUMN_DEFS, tab3SortState);
@@ -9625,6 +9796,7 @@ function renderTab3TableInner() {
     <div class="stat-box"><div class="label">Total Pembayaran${_spD.any ? ' (tanpa ' + rekapMdLabel(_spD) + ')' : ''}</div><div class="value">${fmtMoney(Math.round(grand.pembayaran))}</div></div>
     ${_spD.any ? '<div class="stat-box" style="border-color:#FDBA74;"><div class="label" style="color:#C2410C;">Total Pembayaran ' + rekapMdLabel(_spD) + '</div><div class="value">' + fmtMoney(Math.round(grand.pembayaranMD)) + '</div></div>' : ''}
     <div class="stat-box"><div class="label">Penambahan Stok</div><div class="value">${fmtNum(grand.penambahan)}</div></div>
+    ${_nMd ? `<div class="stat-box"><div class="label">Jenis Stok</div><div class="t3-jenis-stat"><span><i class="t3-seg-dot pure"></i>Pure ${escapeAttr(ENTITY_LABEL[entitas] || entitas)} <b>${fmtNum(_nPure)}</b></span><span><i class="t3-seg-dot md"></i>Medident / WA <b>${fmtNum(_nMd)}</b></span></div></div>` : ''}
   `;
 
   if (!pivot.length) {
@@ -9638,7 +9810,7 @@ function renderTab3TableInner() {
 
   wrap.innerHTML = `
     <div class="table-wrap" id="t3-scrollwrap">
-      <table class="dtable">
+      <table class="dtable t3-daily">
         <thead><tr>
           <th rowspan="2" style="width:200px;vertical-align:middle;">Nama Produk${renderFilterIcon('nama', tab3ColumnFilters, tab3SortState)}</th>
           <th rowspan="2" style="width:65px;vertical-align:middle;">Satuan${renderFilterIcon('satuan', tab3ColumnFilters, tab3SortState)}</th>
@@ -9732,6 +9904,53 @@ const PLATFORM_TO_SUMBER_CHANNEL = {
   wa: { sumber: 'WhatsApp', channel: 'HNH' },
 };
 
+// Kolom Nama Customer: tinggi kotak ikut isi (nama panjang turun ke baris berikutnya, bisa >1 customer per baris)
+const T3_FIELD_SIZING = (typeof CSS !== 'undefined' && CSS.supports && CSS.supports('field-sizing', 'content'));
+function t3AutoGrowCust(el) {
+  if (!el || T3_FIELD_SIZING) return;
+  el.style.height = 'auto';
+  el.style.height = (el.scrollHeight + 2) + 'px';
+}
+// ===== Ubah Stok Awal langsung dari tabel Stok Terjual (tanpa import ulang) =====
+// Angka yang diketik = Stok Awal produk itu PADA TANGGAL YANG SEDANG DIBUKA. Selisihnya dimasukkan ke baris
+// "Stok Awal (import)" periode yang berlaku (tanggal efektif terakhir), jadi semua tanggal sesudahnya ikut bergeser.
+function t3StartEditStokAwal(td, entitas, nama) {
+  const cur = computeSingleProductPivot(entitas, tab3Date, nama).stokAwal;
+  const old = td.innerHTML;
+  td.innerHTML = `<input type="number" class="t3-sa-input" value="${cur}" style="width:80px;text-align:right;font-family:var(--mono);padding:3px 6px;border:1.5px solid #60A5FA;border-radius:6px;">`;
+  const inp = td.querySelector('input');
+  inp.focus(); inp.select();
+  let done = false;
+  const cancel = () => { if (done) return; done = true; td.innerHTML = old; };
+  const commit = () => {
+    if (done) return;
+    const v = inp.value.trim();
+    if (v === '' || isNaN(Number(v)) || Number(v) === cur) { cancel(); return; }
+    done = true;
+    td.innerHTML = old;
+    t3SaveStokAwal(entitas, nama, cur, Number(v));
+  };
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } else if (e.key === 'Escape') { e.preventDefault(); cancel(); } });
+  inp.addEventListener('blur', commit);
+}
+function t3SaveStokAwal(entitas, nama, cur, target) {
+  const gen = iuActiveGeneration(entitas, tab3Date);
+  if (!gen) { alert(`Belum ada Import Stok Awal ${ENTITY_LABEL[entitas] || entitas} untuk tanggal ini, jadi Stok Awal belum bisa diubah langsung. Import Stok Awal dulu sekali.`); return; }
+  const delta = target - cur;
+  const k = normalizeName(nama);
+  const rows = gen.rows.filter(a => normalizeName(a.nama) === k);
+  const genQty = rows.reduce((t, a) => t + (Number(a.qty) || 0), 0);
+  const efektif = iuAddDaysISO(gen.tanggal, 1);
+  const lbl = ENTITY_LABEL[entitas] || entitas;
+  const geser = efektif === tab3Date ? '' : `\n\nStok Awal Import tanggal ${dateLabelID(efektif)} jadi ${fmtNum(genQty)} -> ${fmtNum(genQty + delta)}, jadi semua tanggal mulai ${dateLabelID(efektif)} ikut ${delta > 0 ? 'naik +' : 'turun '}${fmtNum(delta)}.`;
+  if (!confirm(`Ubah Stok Awal "${nama}" (${lbl}) tanggal ${dateLabelID(tab3Date)}: ${fmtNum(cur)} -> ${fmtNum(target)}?${geser}`)) return;
+  if (rows.length) rows[0].qty = (Number(rows[0].qty) || 0) + delta;
+  else state.adjustments.push({ id: uid(), tanggal: gen.tanggal, entitas, nama, qty: delta, keterangan: 'Stok Awal (import)', genId: gen.rows[0] && gen.rows[0].genId });
+  gsjDetailedAudit(`mengubah <b>Stok Awal</b> ${escapeAttr(nama)} (${escapeAttr(lbl)}) tanggal ${escapeAttr(dateLabelID(tab3Date))} dari ${fmtNum(cur)} menjadi ${fmtNum(target)} (Stok Awal Import ${escapeAttr(dateLabelID(efektif))}: ${fmtNum(genQty)} -> ${fmtNum(genQty + delta)})`);
+  try { recomputeAllCheckerRows(); } catch (e) { console.warn(e); } // stok berubah -> keputusan potong penjualan dihitung ulang
+  saveState();
+  renderTab3TableKeepScroll();
+}
 function bindTab3RowEvents(wrap, entitas) {
   bindTab3RowEventsForRows(wrap.querySelectorAll('tbody tr'), entitas);
 }
@@ -9740,6 +9959,20 @@ function bindTab3RowEventsForRows(rowElements, entitas) {
   rowElements.forEach(tr => {
     const nama = tr.dataset.nama;
     tr.querySelectorAll('[data-action="quickedit"]').forEach(el => el.addEventListener('click', () => openQuickEditStokTerjual(entitas, tab3Date, nama)));
+    const saCell = tr.querySelector('[data-cell="stokAwal"]');
+    if (saCell) saCell.addEventListener('click', (ev) => {
+      if (!ev.target.closest('.t3-sa-edit') || saCell.querySelector('input')) return;
+      t3StartEditStokAwal(saCell, entitas, nama);
+    });
+    const mdBtn = tr.querySelector('[data-action="togglemd"]');
+    if (mdBtn) mdBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const jadiMd = !isStokMedident(entitas, nama);
+      setStokMedident(entitas, nama, jadiMd);
+      saveState();
+      if (typeof gsjDetailedAudit === 'function') gsjDetailedAudit(`menandai <b>${escapeAttr(nama)}</b> (${escapeAttr(entitas)}) sebagai ${jadiMd ? 'Stok Medident / WA' : 'stok pure ' + escapeAttr(entitas)}`);
+      renderTab3TableKeepScroll();
+    });
 
     const whyBtn = tr.querySelector('[data-action="whynotmerged"]');
     if (whyBtn) whyBtn.addEventListener('click', () => openRawMergeModal(entitas, nama));
@@ -9805,6 +10038,8 @@ function bindTab3RowEventsForRows(rowElements, entitas) {
 
     const ncInput = tr.querySelector('[data-field="namaCustomer"]');
     if (ncInput) {
+      t3AutoGrowCust(ncInput);
+      ncInput.addEventListener('input', () => t3AutoGrowCust(ncInput));
       ncInput.addEventListener('focus', () => { ncInput.dataset.oldValue = ncInput.value; });
       ncInput.addEventListener('change', () => {
       const newVal = ncInput.value.trim();
@@ -9842,7 +10077,7 @@ function patchTab3Row(tr, entitas, nama) {
   const stokAwalCell = tr.querySelector('[data-cell="stokAwal"]');
   if (stokAwalCell) {
     stokAwalCell.style.color = r.stokAwal < 0 ? 'var(--red)' : '';
-    stokAwalCell.innerHTML = `${fmtNum(r.stokAwal)}${r.stokAwal <= 0 ? `<span title="Stok Awal ${r.stokAwal < 0 ? 'minus' : '0'} — cek dulu stok fisiknya sebelum lanjut potong penjualan hari ini, supaya tidak makin ${r.stokAwal < 0 ? 'minus' : 'jadi minus'}. Kemungkinan penyebab: Stok Awal belum/salah diimport untuk produk ini, atau memang stok fisiknya sedang habis." style="cursor:help;color:var(--amber);margin-left:3px;">⚠</span>` : ''}`;
+    stokAwalCell.innerHTML = `<span class="t3-sa-edit" title="Klik untuk ubah Stok Awal tanpa import">${fmtNum(r.stokAwal)}</span>${r.stokAwal <= 0 ? `<span title="Stok Awal ${r.stokAwal < 0 ? 'minus' : '0'} — cek dulu stok fisiknya sebelum lanjut potong penjualan hari ini, supaya tidak makin ${r.stokAwal < 0 ? 'minus' : 'jadi minus'}. Kemungkinan penyebab: Stok Awal belum/salah diimport untuk produk ini, atau memang stok fisiknya sedang habis." style="cursor:help;color:var(--amber);margin-left:3px;">⚠</span>` : ''}`;
   }
   set('[data-cell="totalOwn"]', fmtNum(r.totalOwn));
   set('[data-cell="totalGM"]', fmtNum(r.totalGM));
@@ -10215,7 +10450,7 @@ function buildStokTerjualWorkbookAndDownload(entitas, dates, filenameBase, opts)
         cell.border = { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder };
         cell.font = { name: 'Calibri', size: 10 };
         cell.alignment = (col.key === 'nama' || col.key === 'namaCustomer')
-          ? { horizontal: 'left', vertical: 'middle' }
+          ? { horizontal: 'left', vertical: 'middle', wrapText: col.key === 'namaCustomer' }
           : { horizontal: 'center', vertical: 'middle' };
         if (col.key === 'totalPembayaran' || col.key === 'totalPembayaranMD') cell.numFmt = '#,##0';
         if (col.key === 'totalPembayaranMD') cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
@@ -10238,6 +10473,8 @@ function buildStokTerjualWorkbookAndDownload(entitas, dates, filenameBase, opts)
           row.getCell(key).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: group.data } };
         });
       });
+      // Stok Medident / WA (tanda kuning di aplikasi) -> nama produk kuning juga di Excel
+      if (isStokMedident(entitas, r.nama)) row.getCell('nama').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
     });
 
     // Baris TOTAL di bawah data: jumlah Grand Total Terjual, Total Pembayaran & Total Pembayaran MD.
@@ -10748,11 +10985,15 @@ function commitStokAwalImport(result, possibleTypos) {
   }
   const iuNewGenId = uid();
   let added = 0;
+  let nMdMark = 0;
   result.rows.forEach(r => {
     if (!r.nama) return;
     state.adjustments.push({ id: uid(), tanggal, entitas: r.entitas, nama: r.nama, qty: r.qty, keterangan: 'Stok Awal (import)', genId: iuNewGenId });
     added++;
+    // File punya kolom "Jenis": Medident / WA -> tanda kuning, selain itu -> stok pure entitas
+    if (r.jenis) { const md = /medident|\bwa\b/i.test(r.jenis); setStokMedident(r.entitas, r.nama, md); if (md) nMdMark++; }
   });
+  if (nMdMark && typeof gsjDetailedAudit === 'function') gsjDetailedAudit(`menandai ${nMdMark} produk ${escapeAttr(entLabel)} sebagai Stok Medident / WA (dari kolom Jenis di file Stok Awal)`);
   iuLog({ type: 'stokawal', op: 'import', entitas: entitasImport, genId: iuNewGenId, tanggal, replacedGenId: iuSameGenNow ? iuSameGenNow.genId : null, label: `Import Stok Awal ${entLabel} -- ${added} baris (periode efektif ${tanggalDipilih}${pendingStokAwalFile ? ', file ' + pendingStokAwalFile.name : ''})${iuBefore.length ? `, mengganti periode yang sama (${iuBefore.length} baris lama)` : ' -- generasi/periode baru, periode lain tidak berubah'}`, before: iuBefore });
   gsjDetailedAudit(`meng-import Stok Awal ${entLabel} — ${added} baris (efektif per ${tanggalDipilih})${possibleTypos.length ? `, ${possibleTypos.length} nama mirip produk lama (dikonfirmasi tetap lanjut)` : ''}`);
   saveState();
@@ -15882,6 +16123,18 @@ function gsjBootMainApp() {
               saveState();
             }
           } catch (e) { console.warn(e); }
+          // Sekali jalan (28 Nov 2026): HNH -> tandai Stok Medident / WA (kuning) & samakan 10 nama produk dengan Stok Keluar HNH 1 Nov
+          try {
+            if (!state.settings.fixHnhMedidentV1) {
+              let nMd = 0, nRen = 0;
+              HNH_MEDIDENT_SEED_NOV26.forEach(nm => { if (!isStokMedident('HNH', nm)) { setStokMedident('HNH', nm, true); nMd++; } });
+              Object.keys(HNH_RENAME_NOV26).forEach(from => { nRen += renameProductForEntity('HNH', from, HNH_RENAME_NOV26[from]); });
+              state.settings.fixHnhMedidentV1 = true;
+              saveState();
+              if (typeof gsjDetailedAudit === 'function') gsjDetailedAudit(`HNH: menandai ${nMd} produk Stok Medident / WA dan mengganti ${Object.keys(HNH_RENAME_NOV26).length} nama produk sesuai Stok Keluar 1 Nov (${nRen} catatan diperbarui)`);
+              if (typeof gsjScheduleRemoteRerender === 'function') gsjScheduleRemoteRerender();
+            }
+          } catch (e) { console.warn(e); }
           // Sekali jalan: pesanan yang barangnya diganti (versi sebelumnya) masih terkunci ke entitas barang lama -> pilih ulang
           try {
             if (!state.settings.fixOverrideEntV1) {
@@ -18306,6 +18559,12 @@ function f1ApplyJenisLayout(jenis) {
 #t3-table-wrap table.dtable tbody td:first-child{position:sticky;left:0;z-index:3;background:#fff;box-shadow:1px 0 0 var(--line),6px 0 8px -6px rgba(17,20,40,.18);min-width:190px;max-width:240px;}
 #t3-table-wrap table.dtable tbody tr:hover td:first-child{background:#F5F6FE;}
 #t3-table-wrap table.dtable tfoot td:first-child{position:sticky;left:0;z-index:3;background:#F6F7FC;}
+/* Kolom Nama Customer cukup lebar untuk nama panjang (tidak menempel / tidak di-freeze) */
+#t3-table-wrap table.t3-daily tbody td.t3-cust-cell{min-width:230px;max-width:260px;}
+#t3-table-wrap .t3-cust-cell textarea{display:block;width:100%;box-sizing:border-box;min-height:28px;resize:none;overflow:hidden;field-sizing:content;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:12px;line-height:1.4;padding:5px 8px;border:1px solid #E2E8F0;border-radius:6px;background:#fff;color:#0F172A;}
+#t3-table-wrap .t3-cust-cell textarea:hover{border-color:#CBD5E1;}
+#t3-table-wrap .t3-cust-cell textarea:focus{outline:none;border-color:#60A5FA;box-shadow:0 0 0 3px rgba(96,165,250,.2);}
+#t3-table-wrap .t3-cust-cell textarea::placeholder{color:#94A3B8;}
 </style>
 <script>
 
@@ -18808,6 +19067,10 @@ function gsjRestoreManualHnh() {
 
 </script>
 <script>
+// Produk HNH yang stoknya Stok Medident / WA (tanda kuning di file Import Stok Awal HNH 1 Nov 2026)
+const HNH_MEDIDENT_SEED_NOV26 = ["Acne Plast Breylee", "Archwire Sleeve Transparant", "Artery Klamp Lurus Gold 14cm", "Artery Klamp Lurus Gold 16cm", "Artery Klamp Lurus Gold 18cm", "Artery Klamp Lurus Silver 14cm", "Artery Klamp Lurus Silver 16cm", "Artery Klamp Lurus Silver 18cm", "Articulating Paper Lurus Per Box (12 book)", "Articulating Paper U Shape 100 Micron", "Atria pak 00", "Atria pak 000", "Barrier Film Bening", "Barrier Film Biru", "Barrier Fim Pink", "Barrier Fim Ungu", "Bed Sheet Roll 15 Pink Dengan Lubang", "Bed Sheet Roll 15 Pink Tidak Berlubang", "Bed Sheet Roll 30 Biru Dengan Berlubang", "Bed Sheet Roll 30 Biru Tidak Berlubang", "Bed Sheet Roll 30 Putih Dengan Berlubang", "Bed Sheet Roll 30 Putih Tidak Berlubang", "Biohazard (Plastik Sampah Medis) 100X80 (Pcs)", "Biohazard (Plastik Sampah Medis) 60X80 (Pcs)", "Bite Blok Ungu L", "Bonding Rod For Dental Restoration", "Bowl Alginate Biru M", "Bur Aidite", "Bur Arkansas Highspeed Cone", "Bur Arkansas Highspeed Flame", "Bur Arkansas Highspeed Round", "Bur Arkansas Lowspeed Cone", "Bur Arkansas Lowspeed Flame", "Bur Arkansas Lowspeed Round", "Bur Fraser Bulat", "Bur Fraser D4", "Bur Fraser F4", "Bur Fraser F5", "Bur Fraser F6", "Bur Fraser G5", "Bur Fraser L4", "Bur Fraser Lancip", "Bur Holder 16 Holes Biru", "Bur Holder 16 Holes Golden", "Bur Holder 16 Holes Hitam", "Bur Holder 16 Holes Pink", "Bur Holder 16 Holes Silver", "Bur Holder 16 Holes Ungu", "Bur Holder 48 Holes", "Bur Holder 60 Holes Kuning", "Bur Komet Gold Hijau, 010", "Bur Komet Gold Hijau, 012", "Bur Komet Gold Hijau, 014", "Bur Komet Silver Merah 81, 010", "Bur Komet Silver Merah 81, 012", "Bur Komet Silver Merah 81, 014", "Bur Komet Silver Merah 82, 012", "Bur Komet Silver Merah 82, 014", "Bur Komet Silver Merah 82. 010", "Bur Stone Besar", "Bur Stone Kecil", "C0 Biru Putih", "C0 Pink Putih", "C00 Biru Kuning", "C00 Merah Merah", "C00 Putih Orange", "C01 Biru Kuning", "C1 Biru Putih", "C1 Merah Merah", "C3 Biru Putih", "C3 Hijau Kuning", "Calcipex", "Castroviejo Micro Scissors Gold", "Castroviejo Micro Scissors Silver", "Cheeck Retractor Clear Sambung M", "Cheek Retractor Clear Medium", "Cheek Retractor Hitam L", "Cheek Retractor Hitam M", "Cheek Retractor Hitam Medium", "Cheek Retractor Y Medium", "Citoject Manual", "Crown Preperation Kit Kuning", "Dappen Dish Biru", "Dappen Dish Coklat", "Dappen Dish Hijau", "Dappen Dish Orange", "Dappen Dish Transparan", "Dental Caliper", "Dental Floss Roll Biru", "Dental Floss Roll Pink", "Dental Floss Roll Putih", "Dental Floss Roll Ungu", "Dental Gun Light Body 1 : 1", "Dental Gun Light Body 10 : 1", "Dental Gun Light Body 2 : 1", "Dental Gun Ortho Abu", "Dental Gun Ortho Biru", "Dental Loupe Lensa +1.50 Perbesaran 3,5x", "Dental Loupe Lensa +2.00 Perbesaran 2,5x", "Dental Loupe Lensa +2.00 Perbesaran 3,5x", "Dental Wax Apple", "Dental Wax Grape", "Dental Wax Lemon", "Dental Wax Mint", "Dental Wax Orange", "Dental Wax Original", "Dental Wax Osmanthus", "Dental Wax Pineapple", "Dental Wax Rose", "Dental Wax Strawberry", "Dental Wedge Biru", "Dental Wedge Hijau", "Dental Wedge With Hole Biru XS Per 20 Pcs", "Dental Wedge With Hole Hijau S Per 20 Pcs", "Dental Wedge With Hole Kuning M Per 20 Pcs", "Dental Wedge With Hole Ungu L Per 20 Pcs", "Denu Etch", "Devitec", "Diamond Bur Crown Preparation Kit", "Diamond Bur Fine", "Diamond Bur Prepasi Biru", "Diamond Dental Wedge Biru", "Diamond Dental Wedge Hijau L", "Diamond Dental Wedge Kuning M", "Diamond Dental Wedge Merah XS", "Diamond Dental Wedge Orange S", "Diamond Strip NS Single Side 0.08MM", "Dispenser Cotton Woll", "Dispenser Gun", "Disposable Syringe Terumo 10cc", "Disposable Syringe Terumo 3cc", "Disposable Syringe Terumo 5cc", "Donut Pad Biru", "Duk Bolong 25x25 Hijau", "Duk Bolong 30x30 Hijau", "Endo Block", "Endo Box Biru", "Endo Box Silver", "Endo Box Ungu", "Endo Clean", "Endo Finger Biru", "Endo Finger Hijau", "Endo Finger Kuning", "Endo Finger Silver", "Endo Finger Ungu", "Endo Measuring Block", "Endo Sponge Bulat Biru 1's", "Endo Sponge Kotak Putih 1's", "Endo Watch Abu", "Endo Watch Biru", "Excavator Dental M", "Excavator Dental S", "Excavator Dental XS", "Excavator No 1", "Excavator No 2", "Excavator Universal", "Face Shield 1 Set Biru", "Face Shield 1 Set Putih", "Fiber Post", "Fiber Post Hijau", "Fiber Post Refill Trans Kuning", "Fiber Post Refill Trans Merah", "Forceps Deessing 14cm Marwa (pinset)", "Gelas Anjing Cokelat Muda", "Gelas Kumur Biru Transparan", "Gelas Kumur Hijau Transparan", "Gelas Kumur Kuning Transparan", "Gelas Kumur Merah Transparan", "Gelas Kumur Pink OZ", "Gelas Kumur Putih OZ", "Gunting Operasi Bengkok Gold", "Gunting Operasi Lurus Gold", "Gunting Tajam-Tumpul TM", "Gutta Cutter Biru", "Gutta Cutter Putih", "Gutta Percha Gapadent 02 Taper 15", "Gutta Percha Gapadent 02 Taper 25", "Gutta Percha Gapadent 06 Taper 25", "Gutta Percha Gapadent 15", "Gutta Percha Gapadent 25", "Gutta Percha Meta 15", "Gutta Percha Meta 15-40", "Gutta Percha Meta 20", "Gutta Percha Meta 25", "Gutta Percha Meta 30", "Gutta Percha Meta 35", "Gutta Percha Meta 40", "Gutta Percha Meta 45-80", "Gutta Percha Meta F1", "Gutta Percha Meta F1-F3", "Gutta Percha Meta F2", "Gutta Percha Meta F3", "Handpiece Low Speed", "Handpiece NSK 4 Hole LED Ceramic Bearing", "Handpiece NSK 4 Hole LED Metal Bearing", "Handpiece NSK 4 Hole Non LED", "hot and cold tanpa merk", "Interdental Brush Enfresh Bengkok Biru XS", "Interdental Brush Enfresh Bengkok Hijau S", "Interdental Brush Enfresh Bengkok Hijau XXS", "Interdental Brush Enfresh Bengkok Merah M", "Interdental Brush Enfresh Bengkok Ungu S", "Interdental Brush Enfresh Lurus Biru XS", "Interdental Brush Enfresh Lurus Hijau S", "Interdental Brush Enfresh Lurus Kuning XXS", "Interdental Brush Enfresh Lurus Ungu M", "Interdental Brush Gum Lurus 0,8mm", "Interdental Brush Gum Lurus 1,1mm", "Intra Oral Mixing Tip", "Jarum Ekstirpasi Gigi 21MM", "Jarum Ekstirpasi Gigi 25MM", "Jepit Polibib Biru Dongker Melar", "Jepit Polibib Biru Muda Melar", "Jepit Polibib Biru Tua Melar", "Jepit Polibib Gradasi Melar", "Jepit Polibib Hijau Melar", "Jepit Polibib Merah Melar", "Jepit Polibib Orange Melar", "Jepit Polibib Pink Melar", "Kacamata merah", "Karet Penanda Biru per 10 pcs", "Karet Penanda Hijau per 10 pcs", "Karet Penanda Hitam per 10 pcs", "Karet Penanda Kuning per 10 pcs", "Karet Penanda Magenta per 10 pcs", "Karet Penanda Merah per 10 pcs", "Karet Penanda Putih per 10 pcs", "Karet Sensor", "Kawat Gigi Niti Lower 012", "Kawat Gigi Niti Lower 014", "Kawat Gigi Niti Lower 016", "Kawat Gigi Niti Lower 16 x 22", "Kawat Gigi Niti Lower 17 x 25", "Kawat Gigi Niti Lower, 16 x 16", "Kawat Gigi Niti Lower, Reserve Curve 018", "Kawat Gigi Niti Upper 012", "Kawat Gigi Niti Upper 014", "Kawat Gigi Niti Upper 016", "Kawat Gigi Niti Upper 16 x 16", "Kawat Gigi Niti Upper 16 x 22", "Kawat Gigi Niti Upper 17 x 25", "Kawat Gigi Niti Upper, Reserve Curve 018", "Kawat Gigi SS Lower 012", "Kawat Gigi SS Lower 014", "Kawat Gigi SS Lower 016", "Kawat Gigi SS Lower 16 x 16", "Kawat Gigi SS Lower 16 x 22", "Kawat Gigi SS Lower 17 x 25", "Kawat Gigi SS Lower, Reserve Curve 018", "Kawat Gigi SS Upper 012", "Kawat Gigi SS Upper 014", "Kawat Gigi SS Upper 016", "Kawat Gigi SS Upper 16 x 16", "Kawat Gigi SS Upper 16 x 22", "Kawat Gigi SS Upper 17 x 25", "Kawat Gigi SS Upper, Reserve Curve 018", "Klem Mosquito Bengkok", "Klem Mosquito Lurus", "Kotak 5 Sekat", "Kotak Retainer Biru Aqua Berlubang", "Kotak Retainer Biru Aqua Tidak Berlubang", "Kotak Retainer Biru Muda Berlubang", "Kotak Retainer Biru Muda Tidak Berlubang", "Kotak Retainer Biru Tua Berlubang", "Kotak Retainer Biru Tua Tidak Berlubang", "Kotak Retainer Hijau Berlubang", "Kotak Retainer Hijau Tidak Berlubang", "Kotak Retainer Kuning Berlubang", "Kotak Retainer Kuning Tidak Berlubang", "Kotak Retainer Pink Muda Berlubang", "Kotak Retainer Pink Muda Tidak Berlubang", "Kotak Retainer Pink Tua Berlubang", "Kotak Retainer Pink Tua Tidak Berlubang", "Kotak Retainer Putih Berlubang", "Kotak Retainer Putih Tidak Berlubang", "Kotak Retainer Ungu Berlubang", "Kotak Retainer Ungu Tidak Berlubang", "Kotak Transparant Serbaguna 1876", "Kursi Dental Anti Low Back Pain", "Lampu Komposit", "Lampu Loupe", "Lensa Tack Cure", "Light Cure Protector", "Lip Retractor L", "Lip Retractor M", "Masker Duckbill Anak I-care Biru Muda", "Masker Duckbill Anak I-care Biru Tua", "Masker Duckbill Anak I-care BT21 Kelinci", "Masker Duckbill Anak I-care BT21 Love", "Masker Duckbill Anak I-care Cars", "Masker Duckbill Anak I-care Dinosaurus", "Masker Duckbill Anak I-care Dog", "Masker Duckbill Anak I-care Hello Kitty", "Masker Duckbill Anak I-care Minion", "Masker Duckbill Anak I-care Mix", "Masker Duckbill Anak I-care Mix Cewe", "Masker Duckbill Anak I-care Mobil Dino", "Masker Duckbill Anak I-care Mobil Truk", "Masker Duckbill Anak I-care Pesawat", "Masker Duckbill Anak I-care Pink Cartoon", "Masker Duckbill Anak I-care Pink Motif", "Masker Duckbill Anak I-care Pink Rainbow", "Masker Duckbill Anak I-care Pink Soft", "Masker Duckbill Anak I-care Princess", "Masker Duckbill Anak I-care Sofia", "Masker Duckbill Anak I-care Superhero", "Masker Duckbill Anak I-care Ungu", "Masker Five Care Earloop Biru Isi 10", "Masker Five Care Earloop Hitam Isi 10", "Masker Five Care Earloop Pink Isi 10", "Masker Five Care Earloop Putih Isi 10", "Matrik Putar Orange", "Matrix Band", "Matrix Band Biru", "Matrix Putar Biru", "Matrix Putar Hijau", "Matrix Putar Pink", "Matrix Transparant", "Mesin Sealing Biru Putih", "Mesin Sealing Kuning", "Micro Brush Fine Polos", "Micro Brush Fine Zogear", "Micro Brush Reguler Polos", "Micro Brush Superfine Polos", "Micro Scissors Zizzon", "Microbrush Kuas", "Microject", "Mika Face Shield per 10 Pcs", "Mixing Gun Dental Light Body 10 : 1", "Mixing Pad 8 lubang", "Mixing Tip 1 : 1 Coklat per 25 pcs", "Mixing Tip Heavy Body Purple", "Mixing Tip Hijau 80mm", "Mixing Tip Kuning 70mm", "Mixing Tip Light Body Biru", "Mixing Tip Light Body Merah", "Mixing Tip Pink 80mm", "Mixing Well 2 lubang", "Model Gigi Jahit", "Mouth Retractor Umbrella", "Needle Holder 14 Cm", "Needle Holder 18 Cm", "Needle Mayo Hegar 18 Cm", "NL Braun 500 ML", "Occlusal Bite Plane", "Open Coil Spring 012", "Optrastick Veneer Aplicator per pack (10 pcs)", "Paper Pads", "Paper Point Pearl Endopia 15-40", "Paper Point Pearl Endopia 25", "Paper Point Pearl Endopia 30", "Paper Points Endo Point 15-40", "Paper Points Endo Point 25", "Paper Points Endo Point 30", "Paper Points Endo Point 45-80", "Paper Points Gapadent 25", "Paper Points Gapadent 30", "Paper Points Gapadent 35", "Paper Points Meta 15", "Paper Points Meta 15-40 02 Taper", "paper points meta 20 06 Taper", "Paper Points Meta 25", "Paper Points Meta 25 04 Taper", "Paper Points Meta 25 06 Taper", "Paper Points Meta 30", "Paper Points Meta 35", "Paper Points Meta 40", "Paper Points Meta 45-80", "Paper Points Meta F1-F3 Isi 100", "Paper Points Meta F3 Isi 100", "Paper Points Pearl Endopia 25", "Paper Poitns Meta 15-40", "PH Indicator Paper Nesco Blue", "PH Indicator Paper Nesco Red", "Pill Box With Cutter", "Pinset Chirugis 12,5 CM Fine (A)", "Pinset Chirugis SS 14CM OM", "Pinset Gigi Colege Twizzer 15CM SS", "Pinset Gigi Mulut (Colege Twes) SS (A)", "PITH Instrument Mirror Handle", "Plastic Filling 1 Set Biru", "Plastic Scaller", "Polishing Disc", "Polishing Strip", "Polishing Strip + Disc", "Polishing Strip Gergaji", "Power Chain Abu-Abu", "Prophy Brush Putih Round Per Pcs", "Prophy Brush Putih Slim Per Pcs", "Prophy Brush Warna Warni Round Per Pcs", "Prophy Brush Warna Warni Slim Per Pcs", "Refill Masker Respirator 3M P100 7093", "Refill Masker Respirator 3M P100 7093 CN", "Saliva Ejector Biru Tua", "Saliva Ejector Hijau Muda", "Saliva Ejector Pink Tua", "Saliva Ejector Ungu Muda", "Saliva Ejector Ungu Tua", "Saliva Merah", "Sectional Matrix Merah", "Sectional Matrix Pink", "Sectional Matrix System C2", "Self Aspirating Citoject", "Self Sealing 13,5 x 26 cm (Satuan Box)", "Self Sealing 19 x 36 cm Per Pcs", "Self Sealing 25 x 37 cm Per Pcs", "Self Sealing 30,5 x 43 cm Per Pcs", "Self Sealing 7 x 26 cm (Satuan Box)", "Self Sealing 9 x 26 cm (Satuan Box)", "Seluloid Strip 8mm", "Seluoid Strip 10mm", "Sendok Cetak Gigi Mulut L", "Sendok Cetak Gigi Mulut M", "Sendok Cetak Gigi Mulut S", "Sendok Cetak Gigi Mulut SS", "Sendok Cetak Partial Atas Bawah", "Sendok Cetak Partial Kiri Kanan", "Sendok Takar Alginate", "Sensor Sleeves", "Set Bein Tipe A", "Spatula Alginate Biru Muda Bergelombang", "Spatula Alginate Biru Muda Lurus", "Spatula Alginate Biru Tua Bergelombang", "Spatula Alginate Biru Tua Lurus", "Spatula Alginate Kuning Bergelombang", "Spatula Alginate Kuning Lurus", "Spatula Alginate Pink Bergelombang", "Spatula Alginate Pink Lurus", "Spatula Alginate Putih Bergelombang", "Spatula Alginate Putih Lurus", "Spectra", "Spinal Needle 25 G", "Spinal Needle 27 G", "Spons Kentang Biru", "Spons Kentang Kuning", "Spons Kentang Pink", "Spons Kentang Ungu", "Spuit 3 CC Onemed", "Spuit 3 CC Without Needle", "Spuit 5 CC Onemed", "Spuit 50 CC EC", "Sritrang Gloves Latex Powder Size L", "Sritrang Gloves Latex Powder Size S", "Sritrang Gloves Latex Powder Size XS", "Sritrang Gloves LPF Size M", "Sritrang Gloves LPF Size S", "Sritrang Gloves LPF Size XS", "Sritrang Latex No Powder M", "Sritrang Latex No Powder XS", "Sritrang Nitrile Black PF Size M", "Sritrang Nitrile Black PF Size S", "Sritrang Nitrile Black PF Size XL", "Sritrang Nitrile Black PF Size XS", "Sritrang Nitrile Comfort Black L", "Sritrang Nitrile Comfort Black M", "Sritrang Nitrile Comfort Black S", "Sritrang Nitrile Comfort Black XS", "Sritrang Nitrile Lilac M", "Sritrang Nitrile Lilac PF Size L", "Sritrang Nitrile Lilac PF Size S", "Sritrang Nitrile Ocean Blue PF Size L", "Sritrang Nitrile Ocean Blue PF Size M", "Sritrang Nitrile Ocean Blue S", "Sritrang Nitrile Ocean Blue XS", "Sritrang Nitrile Violet Blue PF Size L", "Sritrang Nitrile Violet Blue PF Size S", "Sritrang Nitrile Violet Blue XS", "Starject 12 Mm 30 G", "Starject 16 Mm 30 G", "Starject 21 Mm 30 G", "Starject 25 Mm 30 G", "Stera Sharp Container 5 L", "Sterile Pouch Roll 10CMX200M", "Sterile Pouch Roll 10x200 M Biru Polos", "Sterile Pouch Roll 15CMX200M Biru Polos", "Sterile Pouch Roll 20x200 M Biru Polos", "Sterile Pouch Roll 25CMX200M Biru Polos", "Sterile Pouch Roll 30CMX200M Biru Polos", "Sterile Pouch Roll 5,5CMX200M Biru Polos", "Sterile Pouch Roll 7,5CMX200M Biru Polos", "Tempat Tampon Gigi 10 cm", "Tempat Tampon Gigi 15 cm", "Tempat Tampon Gigi 18 cm", "Tempat Tampon Gigi 8 cm", "Temporary Crown Anterior", "Tensi One A1", "Terumo 3cc", "Ti-es Hitam", "Ti-es Kuning", "Tip Irigasi Endo Trans", "Tip Scaller G1", "Tip Scaller G2", "Tip Scaller G4", "Tip Scaller P1", "Tray Tanpa Tutup", "Trolley Komputer", "Trolley Laptop", "Trolley Scanner", "Water Flosser V300", "Water Flosser V500 Biru", "Water Flosser V500 Hitam", "Water Flosser V500 Pink", "Waterflosser Mini Hijau", "Waterflosser Mini Pink", "Waterflosser Mini Putih", "Wire Ortho Niti SS Lower 012", "Wire Ortho Niti SS Lower 014", "Wire Ortho Niti SS Lower 016", "Wire Ortho Niti SS Lower 018", "Wire Ortho Niti SS Upper 012", "Wire Ortho Niti SS Upper 014", "Wire Ortho Niti SS Upper 016", "Wire Ortho Niti SS Upper 018", "Wire Ortho Niti SS Upper 17x25", "Wire Ortho Stainless Upper 16x22", "Zirconia Rough Grinding Tape Red Shape"];
+// Nama HNH lama -> nama sesuai Stok Keluar HNH 1 Nov 2026
+const HNH_RENAME_NOV26 = {"Allcem Core A2": "Alcem Core A2", "Apron Lengan Panjang": "Apron Plastik (Lengan Panjang)", "Bur Slicing K820-IF": "Bur Slicing K820-1F", "Daily Disenfektan 5 Liter": "Daily Desinfektan 5 Liter", "Denu Putty Set Normal Setting": "Denu Putty Normal Setting", "K-File 21 Mm 15-40": "K-File Mani 15-40 21 Mm", "Kapas Bola Onemed PAK'120 PCS 75 GR": "Kapas Bola Isi 120", "Optragate Small": "Optragate Small Refill", "Thermo 3": "Thermo Alpha 3", "Wrapping 25 cm Premium": "Plastik Wrapping Premium 25x500 Cm"};
 // Nama Customer yang sebelumnya cuma tersimpan di 1 laptop (diambil dari backup 10 Nov 2026)
 const GSJ_NAMA_CUSTOMER_SEED = {"HNH||2026-10-01||nl braun 500 ml":"PT RATA","HNH||2026-10-03||tampon segitiga":"PT RATA","HNH||2026-10-03||black silk reserve cutting 4-0 21 mm":"PT RATA","Glomed||2026-10-03||enhance ilume white disc":"PT RATA","HNH||2026-10-07||tokuyama sw":"PT RATA","HNH||2026-10-07||optrastick veneer aplicator per pack (10 pcs)":"PT RATA","Glomed||2026-10-07||alginate hygedent":"PT RATA","Glomed||2026-10-07||enhance ilume white pointed":"PT RATA","HNH||2026-10-07||seluoid strip 10mm":"PT RATA","HNH||2026-10-07||polishing strip":"PT RATA","HNH||2026-10-07||diamond bur prepasi biru":"PT RATA","HNH||2026-10-07||polishing disc":"PT RATA","HNH||2026-10-07||tip scaller p1":"PT RATA","HNH||2026-10-07||articulating paper lurus per box (12 book)":"PT RATA","HNH||2026-10-07||nl braun 500 ml":"PT RATA","HNH||2026-10-14||articulating paper u shape 100 micron":"PT RATA","Glomed||2026-10-14||articulating paper u shape double side 40 micron":"PT RATA","HNH||2026-10-14||lecron carver schezer":"PT RATA","HNH||2026-10-14||wax knife schezer":"PT RATA","HNH||2026-10-14||occlusal bite plane":"PT RATA","HNH||2026-10-15||bur aidite":"PT RATA","HNH||2026-10-17||articulating paper lurus per box (12 book)":"PT RATA","Glomed||2026-10-17||vaseline 100 ml":"PT RATA","Glomed||2026-10-14||tempat sambal putih":"PT RATA","HNH||2026-10-20||black silk reserve cutting 4-0 21 mm":"PT RATA","Glomed||2026-10-20||viscostat clear":"PT RATA","Glomed||2026-10-21||lampu spiritus":"PT RATA","Glomed||2026-10-21||tempat sambal putih":"PT RATA","Glomed||2026-10-01||sensi latex size xs":"Pak Hendra","Glomed||2026-10-01||dental bib biru":"Pak Hendra, Drg tuti alawiyah","Glomed||2026-10-01||masker bedah karet hijau isi 50":"Derma Express Medan, Derma Express Gudang HO","Glomed||2026-10-01||masker hijab hijau":"Derma Express Palembang","Glomed||2026-10-01||onemed exam glove xs":"Drg Deslink","Glomed||2026-10-01||onemed exam glove s":"Drg Deslink","Glomed||2026-10-01||safe glove latex m":"Drg tuti alawiyah","Glomed||2026-10-01||nitrile exam blue m":"Drg tuti alawiyah","Glomed||2026-10-06||surgical gown sms non woven l":"Nice Dental Care","Glomed||2026-10-06||naocl 2,5% 500 ml":"Nice Dental Care","Glomed||2026-10-06||sritrang latex no powder s":"Drg Dina (taman anggrek)","Glomed||2026-10-06||sritrang latex no powder xs":"Drg Dina (taman anggrek)","Glomed||2026-10-06||masker bedah karet hijau isi 50":"Drg Dina (taman anggrek)","Glomed||2026-10-06||tst kuning":"Drg Dina (taman anggrek)","Glomed||2026-10-07||safe guard latex size xs":"Klinik Valencia / drg herlin","Glomed||2026-10-07||safe guard latex size s":"Klinik Valencia / drg herlin","Glomed||2026-10-07||dental bib pink":"Klinik Valencia / drg herlin","Glomed||2026-10-07||sensi latex size s":"Drg Himawan (Menteng)","Glomed||2026-10-07||sensi latex size xs":"Drg Himawan (Menteng), Drg Himawan (Pondok Indah)","Glomed||2026-10-08||nurse cap hijau":"Drg Joice","Glomed||2026-10-08||masker bedah karet hijau isi 50":"Drg Joice","Glomed||2026-10-09||sritrang latex powder xs":"Drg Viandita","Glomed||2026-10-09||sritrang latex powder s":"Drg Viandita","Glomed||2026-10-09||sritrang latex powder m":"Drg Viandita","Glomed||2026-10-09||alginate green air":"Drg Viandita","Glomed||2026-10-09||tst pink":"Drg Viandita","Glomed||2026-10-09||dental bib ungu":"Drg Viandita","Glomed||2026-10-09||dental bib biru":"Drg Viandita","Glomed||2026-10-09||spuit 3 cc without needle":"Drg Viandita","Glomed||2026-10-09||safe glove latex no powder m":"Drg Lizbet","Glomed||2026-10-09||sritrang latex no powder xs":"Drg Lizbet","Glomed||2026-10-09||sritrang latex no powder s":"Drg Lizbet","Glomed||2026-10-12||masker bedah karet hijau isi 50":"Drg Jeddy","Glomed||2026-10-10||nurse cap hijau":"-","Glomed||2026-10-10||aseptic gel 5 liter":"-","Glomed||2026-10-12||onemed exam non powder xs":"Drg Jeddy","Glomed||2026-10-12||onemed exam glove xs":"Drg Jeddy","Glomed||2026-10-12||nurse cap hijau":"Drg Jeddy","Glomed||2026-10-12||aseptic gel 5 liter":"Drg Jeddy","Glomed||2026-10-14||alkohol 70% 1 liter":"Mardhatila Rachma, Drg Eric Season City","Glomed||2026-10-14||altamed latex size xs":"Mardhatila Rachma","Glomed||2026-10-14||dental bib biru":"Mardhatila Rachma, Drg Eric Season City","Glomed||2026-10-14||saliva ejector warna -warni":"Mardhatila Rachma","Glomed||2026-10-14||masker kn95 onemed putih":"Dr Agus","Glomed||2026-10-14||masker bedah karet hijau isi 50":"Drg Eric Season City","Glomed||2026-10-15||masker bedah karet hijau isi 50":"Drg Lizbet","Glomed||2026-10-15||dental bib biru":"Drg Lizbet","Glomed||2026-10-18||sritrang latex no powder xs":"Drg antonius puri mansion","Glomed||2026-10-18||sritrang latex powder l":"Drg antonius puri mansion","Glomed||2026-10-18||dental bib biru":"Drg antonius puri mansion","Glomed||2026-10-18||masker bedah karet hijau isi 50":"Drg antonius","Glomed||2026-10-18||alkohol 70% 1 liter":"Drg antonius puri mansion","Glomed||2026-10-18||onemed exam glove xs":"Drg antonius puri mansion","Glomed||2026-10-19||sensi latex size xs":"Drg Frans Budianto","Glomed||2026-10-19||masker sensi earloop 3 ply hijau":"Drg Frans Budianto","Glomed||2026-10-19||saliva ejector transparan tip white":"Drg Frans Budianto","Glomed||2026-10-19||nurse cap hijau":"Drg antonius","Glomed||2026-10-19||alkohol 70% 5 liter":"UP : Putra Weiss","Glomed||2026-10-19||betadine kumur 190 ml":"UP : Putra Weiss","Glomed||2026-10-19||nitrile exam blue xs":"UP : Putra Weiss","Glomed||2026-10-19||masker bedah karet hijau isi 50":"UP : Putra Weiss","Glomed||2026-10-19||nurse cap biru":"UP : Putra Weiss","Glomed||2026-10-19||dental bib ungu":"UP : Putra Weiss","Glomed||2026-10-19||sarung tangan plastik":"UP : Putra Weiss","HNH||2026-10-19||jepit polibib orange melar":"UP : Putra Weiss","Glomed||2026-10-20||one wipe":"Drg Lizbet","Glomed||2026-10-20||masker kn95 onemed putih":"Drg Lizbet","Glomed||2026-10-20||altamed latex size xs":"Laysa, anissa (poli gigi)","Glomed||2026-10-20||altamed latex size s":"Laysa","Glomed||2026-10-20||nitrile exam blue s":"Laysa","Glomed||2026-10-21||safe glove latex xs":"Drg tuti alawiyah","Glomed||2026-10-21||nitrile exam blue xs":"Drg tuti alawiyah","Glomed||2026-10-21||nitrile exam blue s":"Drg tuti alawiyah","Glomed||2026-10-21||safe glove latex s":"Drg tuti alawiyah","Glomed||2026-10-21||nitrile exam blue l":"Drg tuti alawiyah","Glomed||2026-10-21||safe glove latex l":"Drg tuti alawiyah","Glomed||2026-10-21||masker bedah karet hijau isi 50":"Drg tuti alawiyah","Glomed||2026-10-21||masker bedah karet pink isi 50":"Drg tuti alawiyah","HNH||2026-10-21||nl braun 500 ml":"Drg tuti alawiyah","Glomed||2026-10-26||onemed exam non powder xs":"PT. Karunia Senyum Sejahtera","Glomed||2026-10-31||onemed exam non powder xs":"Drg Joice","Glomed||2026-10-31||nurse cap putih":"Drg Joice","Glomed||2026-10-14||sritrang nitrile ocean blue xs":"Drg Eric Season City","Glomed||2026-10-14||sritrang nitrile ocean blue s":"Drg Eric Season City","Glomed||2026-10-31||larutan edta 17%":"Salwa","Glomed||2026-10-31||h202 100 ml":"Salwa","Glomed||2026-10-31||trasti aid nitrile black l":"Kikim","Glomed||2026-10-31||masker bedah karet hijau isi 50":"Drg Noto","Glomed||2026-10-31||alkohol 70% 1 liter":"Drg Noto","Glomed||2026-10-31||sensi latex size xs":"Drg Noto","Glomed||2026-10-30||sritrang nitrile ocean blue xs":"Arini Dental Care Purwakarta","Glomed||2026-10-30||sterile pouch roll 15 cm x 200 m":"Rahayu","Glomed||2026-10-30||sterile pouch roll 10 cm x 200 m":"Rahayu","Glomed||2026-10-29||blue nylon reserve cutting 4-0 21 mm":"Drg Aboy","Glomed||2026-10-29||naocl 5% 500 ml":"Dinda","Glomed||2026-10-29||alginate hygedent":"drg. Nina Lanita","Glomed||2026-10-29||tst kuning":"drg. Nina Lanita","Glomed||2026-10-29||nitrile exam blue xs":"drg. Nina Lanita, Klinik Gigi Medina","Glomed||2026-10-29||nitrile exam blue s":"Klinik Gigi Medina","Glomed||2026-10-29||nitrile exam blue m":"Klinik Gigi Medina","Glomed||2026-10-28||sritrang nitrile ocean blue xs":"Soka Daniati Boen | BPA","Glomed||2026-10-28||plesterin bulat pe coklat onemed":"Derma Express Bali","Glomed||2026-10-28||alkohol swab sensi":"Derma Express Bali","HNH||2026-10-28||c0 pink putih":"Dermaster Klinik","Glomed||2026-10-28||alginate hygedent":"drg. Nina Lanita","Glomed||2026-10-28||tst kuning":"drg. Nina Lanita","Glomed||2026-10-28||nitrile exam blue xs":"drg. Nina Lanita","Glomed||2026-10-28||nitrile exam blue s":"Pak Hendra","Glomed||2026-10-28||sensi latex size xs":"Pak Hendra","HNH||2026-10-28||micro brush fine polos":"Pak Hendra","Glomed||2026-10-27||any etch":"Arini Dental Care Kosambi,","Glomed||2026-10-27||naocl 2,5% 500 ml":"Arini Dental Care Cikarang","Glomed||2026-10-27||safety box 5 liter":"Arini Dental Care Cifest","Glomed||2026-10-27||safety box 12.5 liter":"Medizen Klinik","Glomed||2026-10-27||shamrock putih xs":"Medizen Klinik","Glomed||2026-10-27||shamrock putih s":"Medizen Klinik","HNH||2026-10-27||face shield 1 set biru":"Arini Dental Care Pekalongan","HNH||2026-10-27||clear sambung m":"Arini Dental Care Pekalongan","Glomed||2026-10-27||naocl 5% 500 ml":"Arini Dental Care Karawang","Glomed||2026-10-27||alginate hygedent":"Arini Dental Care Karawang","HNH||2026-10-26||trolley komputer":"CV Anugerah Distal Sejahtera","Glomed||2026-10-26||nitrile exam blue xs":"Delta","Glomed||2026-10-26||biosponge":"Arini Dental Care Purwakarta","HNH||2026-10-26||kasa gulung putih 40x80":"Dermaster Puri"};
 </script>
