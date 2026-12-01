@@ -1546,7 +1546,7 @@ let _periodCatCache = { key: '', list: null };
 // HNH: daftar Stok Terjual = produk di file Import Stok Awal terbaru (+ produk yang ada BARANG MASUK setelahnya:
 // faktur / penambahan manual / penjualan yang dipindah manual ke HNH). Produk yang cuma punya penjualan otomatis (+stok otomatis) tidak ditampilkan, kecuali tombol
 // "Produk di luar Stok Awal" dinyalakan. Entitas lain tetap seperti biasa.
-let t3ShowOutsideStokAwal = false;
+let t3ShowOutsideStokAwal = true; // default TAMPIL semua yang ada transaksinya (supaya penjualan HNH tidak terlihat hilang); tombol untuk sembunyikan
 function getProductCatalogForPeriod(entitas, dateISO, opts) {
   const strict = entitas === 'HNH' && !(opts && opts.loose) && !t3ShowOutsideStokAwal;
   const full = getProductCatalogForEntity(entitas);
@@ -9778,8 +9778,8 @@ function renderTab3TableInner() {
         nOut = getProductCatalogForPeriod('HNH', tab3Date, { loose: true }).filter(n => !strictSet.has(normalizeName(n))).length;
       }
       ob.style.display = (entitas === 'HNH' && (nOut || t3ShowOutsideStokAwal)) ? '' : 'none';
-      ob.textContent = t3ShowOutsideStokAwal ? `Sembunyikan ${fmtNum(nOut)} produk di luar Stok Awal` : `+${fmtNum(nOut)} produk di luar Stok Awal`;
-      if (t3ShowOutsideStokAwal) ob.style.background = '#FEF3C7'; else ob.style.background = '';
+      ob.textContent = t3ShowOutsideStokAwal ? `Sembunyikan ${fmtNum(nOut)} produk di luar Stok Awal` : `Tampilkan lagi ${fmtNum(nOut)} produk di luar Stok Awal`;
+      if (!t3ShowOutsideStokAwal) ob.style.background = '#FEF3C7'; else ob.style.background = '';
     }
   }
   if (entitas !== 'HNH' && tab3JenisStok !== 'all') { tab3JenisStok = 'all'; document.querySelectorAll('#t3-jenis [data-jenis]').forEach(x => x.classList.toggle('active', x.dataset.jenis === 'all')); }
@@ -9805,7 +9805,33 @@ function renderTab3TableInner() {
   `;
 
   if (!pivot.length) {
-    wrap.innerHTML = `<p style="text-align:center;color:var(--muted);padding:20px;">Tidak ada aktivitas stok untuk ${ENTITY_LABEL[entitas]} pada ${dateLabelID(tab3Date)}.</p>`;
+    // Kosong: jelaskan KENAPA (filter yang masih aktif / produknya tercatat di entitas lain) supaya tidak dikira belum sync.
+    const _hints = [];
+    const _nColF = Object.keys(tab3ColumnFilters || {}).length;
+    if (_nColF) _hints.push(`Ada <b>${_nColF} filter kolom</b> yang masih aktif (${Object.keys(tab3ColumnFilters).map(k => escapeAttr((TAB3_COLUMN_DEFS.find(c => c.key === k) || {}).label || k)).join(', ')}).`);
+    if (tab3MergeOnly) _hints.push('Filter <b>Perlu Digabung</b> sedang aktif.');
+    if (tab3FuzzyOnly) _hints.push('Filter <b>Perlu Dicek Saja</b> sedang aktif.');
+    if (entitas === 'HNH' && tab3JenisStok !== 'all') _hints.push('Filter <b>Jenis Stok</b> sedang aktif.');
+    if (q) {
+      const elsewhere = {};
+      state.checkerRows.forEach(r => { if (r.tanggal === tab3Date && r.entitas !== entitas && normalizeName(r.nama).includes(q)) elsewhere[r.entitas] = (elsewhere[r.entitas] || 0) + (Number(r.qtyInternal != null ? r.qtyInternal : r.qty) || 0); });
+      const ents = Object.keys(elsewhere);
+      if (ents.length) _hints.push(`Penjualan produk yang dicari pada tanggal ini tercatat di <b>${ents.map(e => `${escapeAttr(ENTITY_LABEL[e] || e)} (${fmtNum(elsewhere[e])})`).join(', ')}</b>, bukan di ${escapeAttr(ENTITY_LABEL[entitas] || entitas)}.`);
+      if (entitas === 'HNH' && !t3ShowOutsideStokAwal) _hints.push('Di HNH, produk yang tidak ada di Stok Awal (dan tidak dipindah manual) disembunyikan — klik tombol "produk di luar Stok Awal".');
+    }
+    const _anyFilter = _nColF || tab3MergeOnly || tab3FuzzyOnly || (entitas === 'HNH' && tab3JenisStok !== 'all');
+    wrap.innerHTML = `<div style="text-align:center;color:var(--muted);padding:20px;">
+      <p style="margin:0 0 8px;">Tidak ada aktivitas stok untuk ${ENTITY_LABEL[entitas]} pada ${dateLabelID(tab3Date)}${q ? ' yang cocok dengan pencarian' : ''}.</p>
+      ${_hints.map(h => `<p style="margin:4px 0;font-size:12.5px;color:#475569;">${h}</p>`).join('')}
+      ${_anyFilter ? `<button class="btn secondary small" id="t3-empty-reset" style="margin-top:8px;">Hapus semua filter</button>` : ''}
+    </div>`;
+    const _rb = document.getElementById('t3-empty-reset');
+    if (_rb) _rb.addEventListener('click', () => {
+      tab3ColumnFilters = {}; tab3MergeOnly = false; tab3FuzzyOnly = false; tab3JenisStok = 'all';
+      { const fb = document.getElementById('t3-fuzzy-filter'); if (fb) fb.innerHTML = '⚠ Perlu Dicek Saja'; }
+      document.querySelectorAll('#t3-jenis [data-jenis]').forEach(x => x.classList.toggle('active', x.dataset.jenis === 'all'));
+      renderTab3Table();
+    });
     return;
   }
 
