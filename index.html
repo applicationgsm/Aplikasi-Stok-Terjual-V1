@@ -1542,7 +1542,7 @@ function invalidateMasterProdukIndex() {
 // tidak ada transaksi baru), jadi cuma bikin "Jumlah SKU" beda dengan file Stok Awal.
 // Untuk tanggal yang punya Stok Awal aktif, daftar dibatasi ke: nama di Stok Awal aktif + nama yang punya
 // transaksi (Faktur Masuk / penyesuaian / penjualan) SETELAH tanggal Stok Awal itu. Riwayat lama tidak diubah.
-let _periodCatCache = { key: '', list: null };
+const _periodCatCache = new Map(); // beberapa kunci sekaligus (HNH ketat/longgar, tiap entitas) -> tidak saling menimpa
 // HNH: daftar Stok Terjual = produk di file Import Stok Awal terbaru (+ produk yang ada BARANG MASUK setelahnya:
 // faktur / penambahan manual / penjualan yang dipindah manual ke HNH). Produk yang cuma punya penjualan otomatis (+stok otomatis) tidak ditampilkan, kecuali tombol
 // "Produk di luar Stok Awal" dinyalakan. Entitas lain tetap seperti biasa.
@@ -1555,7 +1555,7 @@ function getProductCatalogForPeriod(entitas, dateISO, opts) {
   if (!gen || !gen.rows || !gen.rows.length) return full;
   const E = gen.tanggal;
   const ck = `${gsjDataVer}|${strict ? 'S' : 'L'}|${entitas}|${E}|${full.length}|${state.checkerRows.length}|${state.adjustments.length}|${state.invoices.length}|${state.masterProduk.length}|${(state.hiddenProducts || []).length}|${(state.hiddenProducts || []).filter(h => h && h.removed).length}`;
-  if (_periodCatCache.key === ck) return _periodCatCache.list;
+  if (_periodCatCache.has(ck)) return _periodCatCache.get(ck);
   const keep = new Set();
   gen.rows.forEach(r => keep.add(normalizeName(r.nama)));
   state.invoices.forEach(inv => {
@@ -1572,7 +1572,8 @@ function getProductCatalogForPeriod(entitas, dateISO, opts) {
   // produk yang sengaja di-"👁 Tampilkan lagi" -> selalu tampil
   (state.hiddenProducts || []).forEach(h => { if (h && h.removed && h.entitas === entitas) keep.add(normalizeName(h.nama)); });
   const list = full.filter(n => keep.has(normalizeName(n)));
-  _periodCatCache = { key: ck, list };
+  if (_periodCatCache.size > 12) _periodCatCache.clear();
+  _periodCatCache.set(ck, list);
   return list;
 }
 
@@ -3495,7 +3496,18 @@ function computeStockAsOfDate(entitas, dateISO) {
 // adjustments (incl. imported Stok Awal), Master Produk mappings, and any sale ever recorded.
 // Products stay in this list permanently (sorted A-Z) even on days with zero stock/zero sales,
 // matching the real Stok Terjual spreadsheet format where every product is always listed.
+const _fullCatCache = new Map();
 function getProductCatalogForEntity(entitas) {
+  // Dihitung sekali per versi data (gsjDataVer naik tiap simpan / data dari laptop lain masuk)
+  const fk = `${typeof gsjDataVer !== 'undefined' ? gsjDataVer : 0}|${entitas}|${state.checkerRows.length}|${state.adjustments.length}|${state.invoices.length}|${state.masterProduk.length}|${(state.hiddenProducts || []).length}`;
+  const hit = _fullCatCache.get(fk);
+  if (hit) return hit.slice();
+  const res = _getProductCatalogForEntityRaw(entitas);
+  if (_fullCatCache.size > 12) _fullCatCache.clear();
+  _fullCatCache.set(fk, res);
+  return res.slice();
+}
+function _getProductCatalogForEntityRaw(entitas) {
   const names = new Set();
   state.invoices.forEach(inv => { if (inv.entitas === entitas) (inv.items || []).forEach(it => names.add(it.nama)); });
   state.adjustments.forEach(a => { if (a.entitas === entitas) names.add(a.nama); });
