@@ -1191,8 +1191,11 @@ let undoIndex = 0;
 const MAX_UNDO_HISTORY = 50;
 let isRestoringHistory = false;
 
+// Naik setiap data berubah (simpan sendiri / perubahan dari laptop lain) -> cache daftar produk & hasil cari dihitung ulang.
+var gsjDataVer = 0;
+function gsjMarkDataChanged() { gsjDataVer++; try { if (typeof _t3PivotCache !== 'undefined') _t3PivotCache = null; } catch (e) {} }
 function saveState() {
-  try { if (typeof _t3PivotCache !== 'undefined') _t3PivotCache = null; } catch (e) {} // data berubah -> hasil cari Stok Terjual dihitung ulang
+  gsjMarkDataChanged(); // data berubah -> hasil cari Stok Terjual dihitung ulang
   if (gsjRemoteTouchedKeys.size) snapAbsorbRemote();
   const prev = undoHistory[undoIndex];
   const snap = snapTake(prev);
@@ -1541,7 +1544,7 @@ function invalidateMasterProdukIndex() {
 // transaksi (Faktur Masuk / penyesuaian / penjualan) SETELAH tanggal Stok Awal itu. Riwayat lama tidak diubah.
 let _periodCatCache = { key: '', list: null };
 // HNH: daftar Stok Terjual = produk di file Import Stok Awal terbaru (+ produk yang ada BARANG MASUK setelahnya:
-// faktur / penambahan manual). Produk yang cuma punya penjualan (+stok otomatis) tidak ditampilkan, kecuali tombol
+// faktur / penambahan manual / penjualan yang dipindah manual ke HNH). Produk yang cuma punya penjualan otomatis (+stok otomatis) tidak ditampilkan, kecuali tombol
 // "Produk di luar Stok Awal" dinyalakan. Entitas lain tetap seperti biasa.
 let t3ShowOutsideStokAwal = false;
 function getProductCatalogForPeriod(entitas, dateISO, opts) {
@@ -1551,7 +1554,7 @@ function getProductCatalogForPeriod(entitas, dateISO, opts) {
   try { gen = (typeof iuActiveGenFor === 'function') ? iuActiveGenFor(entitas, dateISO) : null; } catch (e) { gen = null; }
   if (!gen || !gen.rows || !gen.rows.length) return full;
   const E = gen.tanggal;
-  const ck = `${strict ? 'S' : 'L'}|${entitas}|${E}|${full.length}|${state.checkerRows.length}|${state.adjustments.length}|${state.invoices.length}|${state.masterProduk.length}|${(state.hiddenProducts || []).length}|${(state.hiddenProducts || []).filter(h => h && h.removed).length}`;
+  const ck = `${gsjDataVer}|${strict ? 'S' : 'L'}|${entitas}|${E}|${full.length}|${state.checkerRows.length}|${state.adjustments.length}|${state.invoices.length}|${state.masterProduk.length}|${(state.hiddenProducts || []).length}|${(state.hiddenProducts || []).filter(h => h && h.removed).length}`;
   if (_periodCatCache.key === ck) return _periodCatCache.list;
   const keep = new Set();
   gen.rows.forEach(r => keep.add(normalizeName(r.nama)));
@@ -1561,7 +1564,9 @@ function getProductCatalogForPeriod(entitas, dateISO, opts) {
     if (t > E) (inv.items || []).forEach(it => keep.add(normalizeName(it.nama)));
   });
   state.adjustments.forEach(a => { if (a.entitas === entitas && a.tanggal > E && !(strict && a.keterangan === 'Auto top-up (catatan Master Produk)')) keep.add(normalizeName(a.nama)); });
-  if (!strict) state.checkerRows.forEach(r => { if (r.entitas === entitas && r.tanggal > E) keep.add(normalizeName(r.nama)); });
+  // Mode HNH ketat: penjualan yang SENGAJA dipindah ke entitas ini (pilih entitas manual, mis. dari GSJ ke HNH)
+  // tetap ditampilkan — yang disembunyikan cuma produk di luar Stok Awal yang masuk HNH otomatis.
+  state.checkerRows.forEach(r => { if (r.entitas === entitas && r.tanggal > E && (!strict || r.entitasManual)) keep.add(normalizeName(r.nama)); });
   // HNH tetap menampilkan produk yang di-"tetap"-kan ke HNH di Master Produk (sama seperti katalog lengkap)
   if (entitas === 'HNH' && !strict) state.masterProduk.forEach(m => { if (m.entitasTetap === 'HNH' && m.namaInternal) keep.add(normalizeName(m.namaInternal)); });
   // produk yang sengaja di-"👁 Tampilkan lagi" -> selalu tampil
@@ -15231,6 +15236,7 @@ let gsjRemoteRenderTimer = null;
 const GSJ_TAB_RENDER_FN = { tab1: 'renderTab1InvoiceList', tab2: 'renderTab2TableKeepScroll', tab3: 'renderTab3TableKeepScroll', tab4: 'renderTab4', tab5: 'renderTab4MasterTable', tab6: 'renderTab6', tab8: 'renderTab8', tab9: 'renderTab9' };
 let gsjLastRemoteRenderAt = 0;
 function gsjScheduleRemoteRerender() {
+  gsjMarkDataChanged(); // data dari laptop lain sudah masuk -> jangan pakai hitungan lama
   // REALTIME: dulu debounce 1,5 detik SETELAH event terakhir (jadi minimal telat 1,5 dtk, dan saat
   // ada event beruntun malah terus mundur). Sekarang throttle: perubahan pertama tampil ~0,15 detik,
   // event berikutnya digabung dan dirender maksimal 1x per detik (2 dtk saat import/hapus massal).
