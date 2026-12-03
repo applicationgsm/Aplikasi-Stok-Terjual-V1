@@ -13,7 +13,7 @@
 // di belakang setelah halaman selesai dimuat, jadi biasanya sudah ada di cache browser.
 (function () {
   function lazyLib(globalName, file) {
-    let busy = false;
+    let busy = false, failed = false;
     Object.defineProperty(window, globalName, { configurable: true, enumerable: true, get() {
       if (busy) return undefined;
       busy = true;
@@ -27,9 +27,13 @@
       } catch (e) {
         console.error('Gagal memuat ' + globalName + ' dari ' + file, e);
         alert('Gagal memuat modul Excel (' + file + '). Periksa koneksi internet lalu coba lagi.');
+        failed = true;
       }
       busy = false;
-      return window[globalName];
+      const lib = window[globalName];
+      // Gagal: pasang lagi pemuatnya, supaya klik berikutnya mencoba ulang (bukan error "XLSX is not defined").
+      if (failed || lib === undefined) { failed = false; lazyLib(globalName, file); }
+      return lib;
     }, set(v) { delete window[globalName]; window[globalName] = v; } });
   }
   lazyLib('XLSX', 'xlsx.js');
